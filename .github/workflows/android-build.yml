@@ -1,0 +1,120 @@
+
+name: Last Hope Türkiye - Android APK Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '**.zip'
+      - 'Assets/**'
+      - 'Packages/**'
+      - 'ProjectSettings/**'
+      - '.github/workflows/android-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Android APK oluştur
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Unity lisans kontrolü
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            if [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ] || [ -z "$UNITY_SERIAL" ]; then
+              echo "::error::Unity lisans bilgileri eksik."
+              exit 1
+            fi
+          fi
+          echo "Unity lisans bilgileri kontrol edildi."
+
+      - name: ZIP dosyasını aç ve projeyi hazırla
+        run: |
+          if [ ! -d Assets ]; then
+            ZIP=$(find . -maxdepth 1 -iname '*.zip' | sort | tail -n 1)
+
+            if [ -z "$ZIP" ]; then
+              echo "::error::Proje ZIP dosyası bulunamadı."
+              exit 1
+            fi
+
+            mkdir -p "$RUNNER_TEMP/project"
+            unzip -q "$ZIP" -d "$RUNNER_TEMP/project"
+
+            ROOT=$(find "$RUNNER_TEMP/project" -type f -path '*/ProjectSettings/ProjectVersion.txt' -print -quit)
+
+            if [ -z "$ROOT" ]; then
+              echo "::error::Unity projesi bulunamadı."
+              exit 1
+            fi
+
+            ROOT=$(dirname "$(dirname "$ROOT")")
+            rsync -a "$ROOT/" ./
+          fi
+
+          for folder in Assets Packages ProjectSettings; do
+            if [ ! -d "$folder" ]; then
+              echo "::error::$folder klasörü eksik."
+              exit 1
+            fi
+          done
+
+          echo "Unity projesi hazır."
+
+      - name: Unity sürümünü kontrol et
+        run: |
+          cat ProjectSettings/ProjectVersion.txt
+
+      - name: Unity Library önbelleği
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Unity-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Unity-Android-
+
+      - name: Android APK derle
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          targetPlatform: Android
+          unityVersion: 6000.3.8f1
+          buildMethod: LastHope.EditorTools.BuildScript.BuildAndroid
+          buildName: LastHopeTurkiye
+          versioning: None
+          allowDirtyBuild: true
+
+      - name: APK dosyasını kontrol et
+        run: |
+          find build -type f -name '*.apk'
+
+          if ! find build -type f -name '*.apk' | grep -q .; then
+            echo "::error::APK oluşturulamadı."
+            exit 1
+          fi
+
+      - name: APK dosyasını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastHopeTurkiye-APK
+          path: build/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          
